@@ -135,4 +135,119 @@ class SaeJ1979DecoderTest {
         assertNotNull(decoded)
         assertEquals(listOf("P0171", "P0420", "B0105", "U0100"), decoded.map { it.code })
     }
+
+    @Test
+    fun `merges supported PID bitmasks across multiple ECUs via bitwise OR regardless of reply order`() {
+        // TCM-like subset: PIDs 0x01, 0x05, 0x0C, 0x0D (0x88 0x18 0x00 0x00 -> 4 PIDs, missing 0x04, 0x0F, 0x11, 0x20)
+        // Engine-like set: 41 00 BE 3E A8 13 (includes 0x04, 0x05, 0x0C, 0x0D, 0x0F, 0x11, 0x20)
+        val tcmFirstAth0 = """
+            410088180000
+            4100BE3EA813
+        """.trimIndent()
+        val engineFirstAth0 = """
+            41 00 BE 3E A8 13
+            41 00 88 18 00 00
+        """.trimIndent()
+        val tcmFirstAth1 = """
+            7E9 06 41 00 88 18 00 00
+            7E8 06 41 00 BE 3E A8 13
+        """.trimIndent()
+
+        // Also test disjoint PIDs unique to TCM (e.g., PID 0x08 -> bit 0 of byte 0 = 0x01) + Engine (0xBE 3E A8 13)
+        val disjointUnion = SaeJ1979Decoder.decodeSupportedPids(
+            """
+                41 00 01 00 00 00
+                41 00 BE 3E A8 13
+            """.trimIndent(),
+            basePid = 0x00,
+        )
+        assertTrue(0x08 in disjointUnion)
+        assertTrue(0x04 in disjointUnion)
+        assertTrue(0x0F in disjointUnion)
+        assertTrue(0x11 in disjointUnion)
+        assertTrue(0x20 in disjointUnion)
+
+        val expectedUnion = SaeJ1979Decoder.decodeSupportedPids("41 00 BE 3E A8 13", basePid = 0x00)
+        assertEquals(expectedUnion, SaeJ1979Decoder.decodeSupportedPids(tcmFirstAth0, basePid = 0x00))
+        assertEquals(expectedUnion, SaeJ1979Decoder.decodeSupportedPids(engineFirstAth0, basePid = 0x00))
+        assertEquals(expectedUnion, SaeJ1979Decoder.decodeSupportedPids(tcmFirstAth1, basePid = 0x00))
+
+        // Verify 0120 and 0140 multi-ECU bitmask union with non-zero basePid
+        val block20Union = SaeJ1979Decoder.decodeSupportedPids(
+            """
+                41 20 80 00 00 00
+                41 20 00 00 00 01
+            """.trimIndent(),
+            basePid = 0x20,
+        )
+        assertEquals(setOf(0x21, 0x40), block20Union)
+
+        val block40Union = SaeJ1979Decoder.decodeSupportedPids(
+            """
+                41 40 40 00 00 00
+                41 40 00 00 80 00
+            """.trimIndent(),
+            basePid = 0x40,
+        )
+        assertEquals(setOf(0x42, 0x51), block40Union)
+    }
+
+    @Test
+    fun `handles multi-ECU Mode 01 scalar PIDs and combines deduplicated Mode 03 and Mode 07 DTCs`() {
+        // Multi-ECU Mode 01 0C: takes first valid matching ECU response
+        val multiEcuRpm = """
+            41 0C 0D 48
+            41 0C 0D 50
+        """.trimIndent()
+        assertEquals(850.0, SaeJ1979Decoder.decodeRpm(multiEcuRpm)!!, 0.01)
+
+        // First ECU replies negative (7F 01 12), second ECU replies valid 41 0C
+        val negativeThenValid = """
+            7E9 03 7F 01 12
+            7E8 04 41 0C 0D 48
+        """.trimIndent()
+        assertEquals(850.0, SaeJ1979Decoder.decodeRpm(negativeThenValid)!!, 0.01)
+
+        // Multi-ECU Mode 03 single-frame CAN: combine + deduplicate across Engine and TCM
+        val multiEcuSingleFrameDtcs = """
+            43 02 01 71 04 20
+            43 02 01 71 07 00
+        """.trimIndent()
+        assertEquals(
+            listOf("P0171", "P0420", "P0700"),
+            SaeJ1979Decoder.decodeStoredDtcs(multiEcuSingleFrameDtcs).map { it.code },
+        )
+
+        // One ECU clean (43 00) + second ECU with fault + trailing non-zero padding bytes beyond count
+        val cleanAndFaultedWithPadding = """
+            43 00
+            43 01 07 00 55 55
+        """.trimIndent()
+        assertEquals(
+            listOf("P0700"),
+            SaeJ1979Decoder.decodeStoredDtcs(cleanAndFaultedWithPadding).map { it.code },
+        )
+
+        // Mixed ATH0 ISO-TP multi-frame (Engine, count=3 with AA padding) + single-frame (TCM, count=1)
+        val mixedAth0MultiAndSingle = """
+            0: 43 03 01 71 04 20
+            1: 03 01 AA AA AA AA AA
+            43 01 07 00
+        """.trimIndent()
+        assertEquals(
+            listOf("P0171", "P0420", "P0301", "P0700"),
+            SaeJ1979Decoder.decodeStoredDtcs(mixedAth0MultiAndSingle).map { it.code },
+        )
+
+        // Interleaved ATH1 ISO-TP multi-frame (7E8) + single-frame (7E9) for Mode 07 pending DTCs
+        val mixedAth1Pending = """
+            7E8 10 08 47 03 01 71 04 20
+            7E9 04 47 01 07 00 55 55 55
+            7E8 21 01 71 AA AA AA AA AA
+        """.trimIndent()
+        assertEquals(
+            listOf("P0171", "P0420", "P0700"),
+            SaeJ1979Decoder.decodePendingDtcs(mixedAth1Pending).map { it.code },
+        )
+    }
 }

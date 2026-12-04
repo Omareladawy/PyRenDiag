@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.omareladawy.pyrendiag.di.SessionUiState
 import io.github.omareladawy.pyrendiag.obd.BatteryVoltageGuard
+import io.github.omareladawy.pyrendiag.obd.VoltageSafetyTier
 import io.github.omareladawy.pyrendiag.ui.theme.AmberTertiary
 import io.github.omareladawy.pyrendiag.ui.theme.StatusConnectedGreen
 import io.github.omareladawy.pyrendiag.ui.theme.TerminalErrorColor
@@ -64,11 +65,16 @@ fun DashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val live = uiState.liveObd
-    val voltageColor = when {
-        live.batteryVoltageV == null -> null
-        live.batteryVoltageV < BatteryVoltageGuard.HARD_BLOCK_BELOW_V -> TerminalErrorColor
-        live.batteryVoltageV < BatteryVoltageGuard.SAFE_THRESHOLD_V -> AmberTertiary
-        else -> StatusConnectedGreen
+    val voltageColor = if (live.batteryVoltageV == null) {
+        null
+    } else {
+        when (BatteryVoltageGuard.evaluate(live.batteryVoltageV, live.voltageSource).tier) {
+            VoltageSafetyTier.BLOCKED_LOW_VOLTAGE -> TerminalErrorColor
+            VoltageSafetyTier.UNCALIBRATED_SENSOR,
+            VoltageSafetyTier.WARNING_MARGINAL_VOLTAGE,
+            -> AmberTertiary
+            VoltageSafetyTier.NORMAL_SAFE_VOLTAGE -> StatusConnectedGreen
+        }
     }
 
     val metrics = listOf(

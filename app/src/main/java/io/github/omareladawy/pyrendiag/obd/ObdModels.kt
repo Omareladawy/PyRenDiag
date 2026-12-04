@@ -31,6 +31,7 @@ data class DtcEntry(
 
 enum class VoltageSafetyTier {
     BLOCKED_LOW_VOLTAGE,
+    UNCALIBRATED_SENSOR,
     WARNING_MARGINAL_VOLTAGE,
     NORMAL_SAFE_VOLTAGE,
 }
@@ -45,7 +46,8 @@ data class VoltageCheckResult(
         get() = tier == VoltageSafetyTier.BLOCKED_LOW_VOLTAGE
 
     val requiresExplicitOverride: Boolean
-        get() = tier == VoltageSafetyTier.WARNING_MARGINAL_VOLTAGE
+        get() = tier == VoltageSafetyTier.WARNING_MARGINAL_VOLTAGE ||
+            tier == VoltageSafetyTier.UNCALIBRATED_SENSOR
 }
 
 data class LiveObdSnapshot(

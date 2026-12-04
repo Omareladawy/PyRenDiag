@@ -5,12 +5,15 @@ import java.util.Locale
 /**
  * Tiered vehicle battery supply voltage safety guard for Mode 04 (Clear DTCs).
  *
- * - `< 11.2V` (or unreadable): Hard block.
- * - `11.2V .. 11.99V`: Prominent warning requiring explicit user override confirmation.
- * - `>= 12.0V`: Safe normal confirmation.
+ * - Unreadable (`null` / `<= 0 V`): Hard block.
+ * - `< 6.0 V` from `ATRV`: Uncalibrated adapter voltage divider warning requiring explicit user override.
+ * - `6.0 V .. 11.19 V` (or `< 11.2 V` from `PID 0142`): Hard block.
+ * - `11.2 V .. 11.99 V`: Prominent marginal voltage warning requiring explicit user override.
+ * - `>= 12.0 V`: Safe normal confirmation.
  */
 object BatteryVoltageGuard {
 
+    const val UNCALIBRATED_SENSOR_BELOW_V: Double = 6.0
     const val HARD_BLOCK_BELOW_V: Double = 11.2
     const val SAFE_THRESHOLD_V: Double = 12.0
 
@@ -28,7 +31,15 @@ object BatteryVoltageGuard {
         }
 
         val formatted = String.format(Locale.US, "%.2f V", voltageV)
+        val isAtrvSource = source.equals("ATRV", ignoreCase = true)
         return when {
+            voltageV < UNCALIBRATED_SENSOR_BELOW_V && isAtrvSource -> VoltageCheckResult(
+                voltageV = voltageV,
+                source = source,
+                tier = VoltageSafetyTier.UNCALIBRATED_SENSOR,
+                message = "Adapter ATRV reported $formatted (below 6.00 V), which indicates an uncalibrated adapter voltage sensor rather than actual 12 V vehicle battery voltage. Verify your battery is healthy (ignition ON or engine idling) and confirm explicit override before clearing DTCs.",
+            )
+
             voltageV < HARD_BLOCK_BELOW_V -> VoltageCheckResult(
                 voltageV = voltageV,
                 source = source,

@@ -598,6 +598,7 @@ private fun ClearDtcSafetyDialog(
 
             val title = when (vc.tier) {
                 VoltageSafetyTier.BLOCKED_LOW_VOLTAGE -> "Clear DTCs Blocked (Low Voltage)"
+                VoltageSafetyTier.UNCALIBRATED_SENSOR -> "Uncalibrated Adapter Voltage Sensor"
                 VoltageSafetyTier.WARNING_MARGINAL_VOLTAGE -> "Marginal Battery Voltage Warning"
                 VoltageSafetyTier.NORMAL_SAFE_VOLTAGE -> "Confirm Clear Fault Codes (Mode 04)"
             }
@@ -611,7 +612,9 @@ private fun ClearDtcSafetyDialog(
                             shape = RoundedCornerShape(8.dp),
                             color = when (vc.tier) {
                                 VoltageSafetyTier.BLOCKED_LOW_VOLTAGE -> TerminalErrorColor.copy(alpha = 0.16f)
-                                VoltageSafetyTier.WARNING_MARGINAL_VOLTAGE -> AmberTertiaryContainer
+                                VoltageSafetyTier.UNCALIBRATED_SENSOR,
+                                VoltageSafetyTier.WARNING_MARGINAL_VOLTAGE,
+                                -> AmberTertiaryContainer
                                 VoltageSafetyTier.NORMAL_SAFE_VOLTAGE -> StatusConnectedGreen.copy(alpha = 0.16f)
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -621,7 +624,9 @@ private fun ClearDtcSafetyDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = when (vc.tier) {
                                     VoltageSafetyTier.BLOCKED_LOW_VOLTAGE -> TerminalErrorColor
-                                    VoltageSafetyTier.WARNING_MARGINAL_VOLTAGE -> OnAmberTertiaryContainer
+                                    VoltageSafetyTier.UNCALIBRATED_SENSOR,
+                                    VoltageSafetyTier.WARNING_MARGINAL_VOLTAGE,
+                                    -> OnAmberTertiaryContainer
                                     VoltageSafetyTier.NORMAL_SAFE_VOLTAGE -> StatusConnectedGreen
                                 },
                                 modifier = Modifier.padding(10.dp),
@@ -637,6 +642,12 @@ private fun ClearDtcSafetyDialog(
                         }
 
                         if (vc.requiresExplicitOverride) {
+                            val overrideLabel = when (vc.tier) {
+                                VoltageSafetyTier.UNCALIBRATED_SENSOR ->
+                                    "I acknowledge the adapter's ATRV voltage sensor appears uncalibrated and confirm my vehicle battery is healthy."
+                                else ->
+                                    "I acknowledge the marginal voltage (11.20–11.99 V) and confirm override."
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -650,7 +661,7 @@ private fun ClearDtcSafetyDialog(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "I acknowledge the marginal voltage (11.20–11.99 V) and confirm override.",
+                                    text = overrideLabel,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )

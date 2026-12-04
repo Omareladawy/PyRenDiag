@@ -12,22 +12,31 @@ import java.util.Locale
  */
 object SaeJ1979Decoder {
 
-    private data class ParsedPayload(
-        val messages: List<IntArray>,
+    private class ParsedMessage(
+        val bytes: IntArray,
         val isIsoTpMultiFrame: Boolean,
     )
 
     // --- Mode 01 Live PIDs ---
 
     /**
-     * Decodes a 32-bit PID support bitmask (`0100`, `0120`, `0140`), returning supported PID
-     * numbers (e.g., `0x04`, `0x05`, `0x0C`, `0x0D`, `0x0F`, `0x11`, `0x20`).
+     * Decodes a 32-bit PID support bitmask (`0100`, `0120`, `0140`), returning the bitwise-OR union
+     * of supported PID numbers across ALL responding ECUs (e.g., Engine + TCM).
      */
     fun decodeSupportedPids(raw: String, basePid: Int = 0x00): Set<Int> {
-        val bytes = findMode01Payload(raw, expectedPid = basePid, minDataBytes = 4) ?: return emptySet()
+        val payloads = findAllMode01Payloads(raw, expectedPid = basePid, minDataBytes = 4)
+        if (payloads.isEmpty()) return emptySet()
+
+        val mergedMask = IntArray(4)
+        for (bytes in payloads) {
+            for (byteIndex in 0 until 4) {
+                mergedMask[byteIndex] = mergedMask[byteIndex] or (bytes[byteIndex] and 0xFF)
+            }
+        }
+
         val result = linkedSetOf<Int>()
         for (byteIndex in 0 until 4) {
-            val value = bytes[byteIndex]
+            val value = mergedMask[byteIndex]
             for (bit in 7 downTo 0) {
                 if ((value and (1 shl bit)) != 0) {
                     val pidOffset = (byteIndex * 8) + (8 - bit)
@@ -102,14 +111,15 @@ object SaeJ1979Decoder {
         isPending: Boolean,
     ): List<DtcEntry> {
         if (isNegativeOrNoData(raw)) return emptyList()
-        val parsed = extractServicePayloads(raw)
-        if (parsed.messages.isEmpty()) return emptyList()
+        val messages = extractServicePayloads(raw)
+        if (messages.isEmpty()) return emptyList()
 
         val collected = LinkedHashMap<String, DtcEntry>()
-        for (msg in parsed.messages) {
-            val sidIndex = msg.indexOfFirst { it == expectedResponseSid }
+        for (msg in messages) {
+            val bytes = msg.bytes
+            val sidIndex = bytes.indexOfFirst { it == expectedResponseSid }
             if (sidIndex < 0) continue
-            val afterSid = msg.copyOfRange(sidIndex + 1, msg.size)
+            val afterSid = bytes.copyOfRange(sidIndex + 1, bytes.size)
             if (afterSid.isEmpty()) continue
 
             // ISO 15765-4 CAN includes a leading 1-byte DTC count immediately after 0x43 / 0x47:
@@ -118,12 +128,12 @@ object SaeJ1979Decoder {
             //   where `afterSid.size` is odd (`1 + 2 * N`).
             // Legacy SAE J1850 / ISO 9141-2 / KWP2000 responses omit the count byte and carry
             // an even number of DTC bytes (`43 01 71 00 00 00 00` -> 6 bytes after 0x43).
-            val hasCanCountByte = parsed.isIsoTpMultiFrame || (afterSid.size % 2 == 1)
+            val hasCanCountByte = msg.isIsoTpMultiFrame || (afterSid.size % 2 == 1)
 
             val pairStartIndex: Int
             val maxPairsToRead: Int
             if (hasCanCountByte) {
-                val reportedCount = afterSid[0]
+                val reportedCount = afterSid[0] and 0xFF
                 if (reportedCount == 0) continue
                 pairStartIndex = 1
                 val availablePairs = (afterSid.size - 1) / 2
@@ -172,8 +182,8 @@ object SaeJ1979Decoder {
 
     fun isMode04Confirmed(raw: String): Boolean {
         if (isNegativeOrNoData(raw)) return false
-        val parsed = extractServicePayloads(raw)
-        return parsed.messages.any { msg -> msg.isNotEmpty() && msg[0] == 0x44 }
+        val messages = extractServicePayloads(raw)
+        return messages.any { msg -> msg.bytes.isNotEmpty() && msg.bytes[0] == 0x44 }
     }
 
     // --- Mode 09 PID 02 VIN ---
@@ -184,22 +194,23 @@ object SaeJ1979Decoder {
      */
     fun decodeVin(raw: String): String? {
         if (isNegativeOrNoData(raw)) return null
-        val parsed = extractServicePayloads(raw)
-        if (parsed.messages.isEmpty()) return null
+        val messages = extractServicePayloads(raw)
+        if (messages.isEmpty()) return null
 
         val asciiBytes = ArrayList<Byte>(20)
-        for (msg in parsed.messages) {
+        for (msg in messages) {
+            val bytes = msg.bytes
             var idx = 0
-            while (idx + 1 < msg.size) {
-                if (msg[idx] == 0x49 && msg[idx + 1] == 0x02) {
+            while (idx + 1 < bytes.size) {
+                if (bytes[idx] == 0x49 && bytes[idx + 1] == 0x02) {
                     // Skip 49 02 and the 1-byte message-count / item-index field (typically 0x01)
-                    val dataStart = if (idx + 2 < msg.size && msg[idx + 2] in 0x00..0x05) {
+                    val dataStart = if (idx + 2 < bytes.size && bytes[idx + 2] in 0x00..0x05) {
                         idx + 3
                     } else {
                         idx + 2
                     }
-                    for (k in dataStart until msg.size) {
-                        val b = msg[k]
+                    for (k in dataStart until bytes.size) {
+                        val b = bytes[k]
                         if (b in 0x20..0x7E) {
                             asciiBytes.add(b.toByte())
                         }
@@ -208,6 +219,7 @@ object SaeJ1979Decoder {
                 }
                 idx++
             }
+            if (asciiBytes.isNotEmpty()) break
         }
 
         if (asciiBytes.isEmpty()) return null
@@ -225,23 +237,55 @@ object SaeJ1979Decoder {
         raw: String,
         expectedPid: Int,
         minDataBytes: Int,
-    ): IntArray? {
-        if (isNegativeOrNoData(raw)) return null
-        val parsed = extractServicePayloads(raw)
-        for (msg in parsed.messages) {
-            for (i in 0 until (msg.size - 1)) {
-                if (msg[i] == 0x41 && msg[i + 1] == expectedPid) {
+    ): IntArray? = findAllMode01Payloads(raw, expectedPid, minDataBytes).firstOrNull()
+
+    private fun findAllMode01Payloads(
+        raw: String,
+        expectedPid: Int,
+        minDataBytes: Int,
+    ): List<IntArray> {
+        if (isNegativeOrNoData(raw)) return emptyList()
+        val messages = extractServicePayloads(raw)
+        if (messages.isEmpty()) return emptyList()
+
+        val matched = ArrayList<IntArray>(messages.size)
+        for (msg in messages) {
+            val bytes = msg.bytes
+            for (i in 0 until (bytes.size - 1)) {
+                if (bytes[i] == 0x41 && bytes[i + 1] == expectedPid) {
                     val dataStart = i + 2
-                    if (msg.size - dataStart >= minDataBytes) {
-                        return msg.copyOfRange(dataStart, msg.size)
+                    if (bytes.size - dataStart >= minDataBytes) {
+                        matched.add(bytes.copyOfRange(dataStart, bytes.size))
+                        break
                     }
                 }
             }
         }
-        return null
+        return matched
     }
 
-    private fun extractServicePayloads(raw: String): ParsedPayload {
+    private sealed interface AssemblySlot {
+        data class Single(val message: ParsedMessage) : AssemblySlot
+        data class IsoTp(val assembly: IsoTpAssembly) : AssemblySlot
+    }
+
+    private class IsoTpAssembly(
+        val declaredLength: Int?,
+        val buffer: ArrayList<Int> = ArrayList(32),
+    ) {
+        fun toParsedMessageOrNull(): ParsedMessage? {
+            if (buffer.isEmpty()) return null
+            val bytes = if (declaredLength != null && declaredLength in 1..buffer.size) {
+                buffer.subList(0, declaredLength).toIntArray()
+            } else {
+                buffer.toIntArray()
+            }
+            if (bytes.isEmpty() || bytes[0] == 0x7F) return null
+            return ParsedMessage(bytes = bytes, isIsoTpMultiFrame = true)
+        }
+    }
+
+    private fun extractServicePayloads(raw: String): List<ParsedMessage> {
         val cleanedLines = raw
             .replace("\r\n", "\n")
             .replace('\r', '\n')
@@ -254,92 +298,121 @@ object SaeJ1979Decoder {
             }
 
         if (cleanedLines.isEmpty()) {
-            return ParsedPayload(emptyList(), isIsoTpMultiFrame = false)
+            return emptyList()
         }
 
-        // Case A: ELM327 ATH0 ISO-TP multi-frame (`014` optional length line + `0: ...`, `1: ...`)
-        val indexedFrameLines = cleanedLines.filter { INDEXED_FRAME_REGEX.matches(it) }
-        if (indexedFrameLines.isNotEmpty()) {
-            val declaredLength: Int? = cleanedLines
-                .firstOrNull { THREE_HEX_LEN_REGEX.matches(it) }
-                ?.toIntOrNull(16)
+        val slots = ArrayList<AssemblySlot>(cleanedLines.size)
+        val activeCanIsoTpByHeader = LinkedHashMap<String, IsoTpAssembly>()
+        var pendingAth0DeclaredLength: Int? = null
+        var currentAth0Assembly: IsoTpAssembly? = null
 
-            val reassembled = ArrayList<Int>(32)
-            for (frameLine in indexedFrameLines) {
-                val payloadHex = frameLine.substringAfter(':').trim()
-                reassembled.addAll(parseHexBytes(payloadHex))
-            }
-            val trimmed = if (declaredLength != null && declaredLength in 1..reassembled.size) {
-                reassembled.subList(0, declaredLength).toIntArray()
-            } else {
-                reassembled.toIntArray()
-            }
-            return ParsedPayload(
-                messages = listOf(trimmed),
-                isIsoTpMultiFrame = true,
-            )
+        fun flushAth0Assembly() {
+            currentAth0Assembly = null
         }
 
-        // Case B: CAN headers enabled (`ATH1`) ISO-TP multi-frame (`7E8 10 14 ...`, `7E8 21 ...`)
-        val strippedHeaderFrames = cleanedLines.mapNotNull { stripOptionalCanHeader(it) }
-        if (strippedHeaderFrames.any { it.hasCanHeader && it.bytes.isNotEmpty() && (it.bytes[0] and 0xF0) == 0x10 }) {
-            val reassembled = ArrayList<Int>(32)
-            var expectedTotalLen: Int? = null
-            for (frame in strippedHeaderFrames) {
-                if (frame.bytes.isEmpty()) continue
+        for (line in cleanedLines) {
+            // Case A1: ELM327 ATH0 3-hex-char ISO-TP length line (e.g., `014`, `00A`)
+            if (THREE_HEX_LEN_REGEX.matches(line)) {
+                flushAth0Assembly()
+                pendingAth0DeclaredLength = line.toIntOrNull(16)
+                continue
+            }
+
+            // Case A2: ELM327 ATH0 indexed ISO-TP frame line (e.g., `0: 43 04 ...`, `1: ...`)
+            if (INDEXED_FRAME_REGEX.matches(line)) {
+                val frameIndex = line.substringBefore(':').trim().toIntOrNull(16)
+                val frameBytes = parseHexBytes(line.substringAfter(':').trim())
+                if (frameIndex == 0 || currentAth0Assembly == null) {
+                    val assembly = IsoTpAssembly(declaredLength = pendingAth0DeclaredLength)
+                    pendingAth0DeclaredLength = null
+                    currentAth0Assembly = assembly
+                    slots.add(AssemblySlot.IsoTp(assembly))
+                }
+                currentAth0Assembly?.buffer?.addAll(frameBytes)
+                continue
+            }
+
+            // Any non-indexed line terminates an in-progress ATH0 indexed ISO-TP block
+            flushAth0Assembly()
+            pendingAth0DeclaredLength = null
+
+            val frame = stripOptionalCanHeader(line) ?: continue
+            if (frame.bytes.isEmpty()) continue
+
+            if (frame.hasCanHeader) {
+                // Case B: CAN headers enabled (`ATH1`) — supports per-ECU interleaved ISO-TP + single frames
+                val headerKey = frame.header!!
                 val pciType = frame.bytes[0] and 0xF0
                 when (pciType) {
                     0x10 -> {
                         if (frame.bytes.size >= 2) {
-                            expectedTotalLen = ((frame.bytes[0] and 0x0F) shl 8) or frame.bytes[1]
+                            val totalLen = ((frame.bytes[0] and 0x0F) shl 8) or frame.bytes[1]
+                            val assembly = IsoTpAssembly(declaredLength = totalLen)
                             for (i in 2 until frame.bytes.size) {
-                                reassembled.add(frame.bytes[i])
+                                assembly.buffer.add(frame.bytes[i])
+                            }
+                            activeCanIsoTpByHeader[headerKey] = assembly
+                            slots.add(AssemblySlot.IsoTp(assembly))
+                        }
+                    }
+
+                    0x20 -> {
+                        val assembly = activeCanIsoTpByHeader[headerKey]
+                        if (assembly != null) {
+                            for (i in 1 until frame.bytes.size) {
+                                assembly.buffer.add(frame.bytes[i])
                             }
                         }
                     }
-                    0x20 -> {
-                        for (i in 1 until frame.bytes.size) {
-                            reassembled.add(frame.bytes[i])
+
+                    0x00 -> {
+                        activeCanIsoTpByHeader.remove(headerKey)
+                        val sfLen = frame.bytes[0]
+                        if (sfLen in 1..7 && frame.bytes.size >= 1 + sfLen) {
+                            val payload = frame.bytes.copyOfRange(1, 1 + sfLen)
+                            if (payload.isNotEmpty() && payload[0] != 0x7F) {
+                                slots.add(
+                                    AssemblySlot.Single(
+                                        ParsedMessage(bytes = payload, isIsoTpMultiFrame = false),
+                                    ),
+                                )
+                            }
                         }
                     }
+
+                    else -> {
+                        // Ignore Flow Control (0x30) or unknown PCI frames
+                    }
+                }
+            } else {
+                // Case C: Plain ATH0 single-frame hex line
+                if (frame.bytes[0] != 0x7F) {
+                    slots.add(
+                        AssemblySlot.Single(
+                            ParsedMessage(bytes = frame.bytes, isIsoTpMultiFrame = false),
+                        ),
+                    )
                 }
             }
-            val totalLen = expectedTotalLen
-            val finalBytes = if (totalLen != null && totalLen in 1..reassembled.size) {
-                reassembled.subList(0, totalLen).toIntArray()
-            } else {
-                reassembled.toIntArray()
-            }
-            return ParsedPayload(
-                messages = listOf(finalBytes),
-                isIsoTpMultiFrame = true,
-            )
         }
 
-        // Case C: Single-frame lines (either `ATH0` raw service bytes or `ATH1` CAN single frames)
-        val messages = ArrayList<IntArray>(strippedHeaderFrames.size)
-        for (frame in strippedHeaderFrames) {
-            if (frame.bytes.isEmpty()) continue
-            val payload = if (frame.hasCanHeader && frame.bytes[0] in 1..7 && frame.bytes.size >= 1 + frame.bytes[0]) {
-                val sfLen = frame.bytes[0]
-                frame.bytes.copyOfRange(1, 1 + sfLen)
-            } else {
-                frame.bytes
-            }
-            if (payload.isNotEmpty() && payload[0] != 0x7F) {
-                messages.add(payload)
+        val out = ArrayList<ParsedMessage>(slots.size)
+        for (slot in slots) {
+            when (slot) {
+                is AssemblySlot.Single -> out.add(slot.message)
+                is AssemblySlot.IsoTp -> slot.assembly.toParsedMessageOrNull()?.let(out::add)
             }
         }
-        return ParsedPayload(
-            messages = messages,
-            isIsoTpMultiFrame = false,
-        )
+        return out
     }
 
     private class HeaderStrippedLine(
+        val header: String?,
         val bytes: IntArray,
-        val hasCanHeader: Boolean,
-    )
+    ) {
+        val hasCanHeader: Boolean
+            get() = header != null
+    }
 
     private fun stripOptionalCanHeader(line: String): HeaderStrippedLine? {
         val compact = line.replace(" ", "").uppercase(Locale.ROOT)
@@ -349,22 +422,24 @@ object SaeJ1979Decoder {
 
         // 11-bit CAN response header `7E8..7EF`: odd hex char count (`3 + 2*N`)
         if (compact.length >= 5 && compact.length % 2 == 1 && CAN_11BIT_RESP_PREFIX.matches(compact.substring(0, 3))) {
+            val header = compact.substring(0, 3)
             val bytes = parseHexBytes(compact.substring(3))
-            return HeaderStrippedLine(bytes = bytes.toIntArray(), hasCanHeader = true)
+            return HeaderStrippedLine(header = header, bytes = bytes.toIntArray())
         }
 
         // 29-bit CAN response header `18DAF1xx`: `8 + 2*N` hex chars
         if (compact.length >= 10 && compact.length % 2 == 0 && compact.startsWith("18DAF1")) {
+            val header = compact.substring(0, 8)
             val bytes = parseHexBytes(compact.substring(8))
-            return HeaderStrippedLine(bytes = bytes.toIntArray(), hasCanHeader = true)
+            return HeaderStrippedLine(header = header, bytes = bytes.toIntArray())
         }
 
         if (compact.length % 2 != 0) {
             return null
         }
         return HeaderStrippedLine(
+            header = null,
             bytes = parseHexBytes(compact).toIntArray(),
-            hasCanHeader = false,
         )
     }
 

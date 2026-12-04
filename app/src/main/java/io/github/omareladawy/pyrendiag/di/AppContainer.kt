@@ -21,6 +21,7 @@ import io.github.omareladawy.pyrendiag.transport.RawByteTransport
 import io.github.omareladawy.pyrendiag.transport.RotatingHexLogger
 import io.github.omareladawy.pyrendiag.transport.TransportCancelledException
 import io.github.omareladawy.pyrendiag.transport.TransportDisconnectedException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -303,6 +304,8 @@ class AppContainer(appContext: Context) {
                     kind = TranscriptEntryKind.SYSTEM,
                     text = "Connected to $connectionLabel (${bundle.banner}, $formattedVoltage). ${bundle.cloneResult.summary}",
                 )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: TransportCancelledException) {
                 cleanupTransportOnDisconnect()
                 _uiState.update {
@@ -369,6 +372,10 @@ class AppContainer(appContext: Context) {
                         text = "Session boundary reset (ATWS -> $banner) for $targetMode.",
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: TransportCancelledException) {
+                // Cancelled
             } catch (disconnected: TransportDisconnectedException) {
                 handleUnexpectedDisconnect(disconnected.message)
                 return@launch
@@ -425,6 +432,8 @@ class AppContainer(appContext: Context) {
                         engine.applyStandardObdFraming(cancelFlag)
                     }
                     _uiState.update { it.copy(activeMode = SessionMode.STANDARD_OBD) }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: TransportCancelledException) {
                     _uiState.update { it.copy(isLivePolling = false) }
                     return@launch
@@ -456,7 +465,10 @@ class AppContainer(appContext: Context) {
                         )
                     }
                     applyLiveSnapshotUpdate(nextSnapshot)
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (_: TransportCancelledException) {
+                    _uiState.update { it.copy(isLivePolling = false) }
                     break
                 } catch (disconnected: TransportDisconnectedException) {
                     handleUnexpectedDisconnect(disconnected.message)
@@ -507,6 +519,8 @@ class AppContainer(appContext: Context) {
                 }
                 _uiState.update { it.copy(activeMode = SessionMode.STANDARD_OBD) }
                 applyLiveSnapshotUpdate(snapshot)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: TransportCancelledException) {
                 // User cancelled
             } catch (disconnected: TransportDisconnectedException) {
@@ -620,6 +634,8 @@ class AppContainer(appContext: Context) {
                         },
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: TransportCancelledException) {
                 // Cancelled
             } catch (disconnected: TransportDisconnectedException) {
@@ -684,6 +700,8 @@ class AppContainer(appContext: Context) {
                         ),
                     )
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: TransportCancelledException) {
                 _uiState.update { it.copy(clearDtcDialog = ClearDtcDialogState.Hidden) }
             } catch (disconnected: TransportDisconnectedException) {
@@ -789,6 +807,8 @@ class AppContainer(appContext: Context) {
                         }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: TransportCancelledException) {
                 _uiState.update { it.copy(clearDtcDialog = ClearDtcDialogState.Hidden) }
             } catch (disconnected: TransportDisconnectedException) {
@@ -834,6 +854,8 @@ class AppContainer(appContext: Context) {
                     kind = TranscriptEntryKind.RX,
                     text = response.ifEmpty { "(empty response)" },
                 )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: TransportCancelledException) {
                 appendTranscript(
                     kind = TranscriptEntryKind.SYSTEM,
@@ -880,6 +902,13 @@ class AppContainer(appContext: Context) {
                 appendTranscript(
                     kind = TranscriptEntryKind.SYSTEM,
                     text = "Adapter reset complete (ATZ). Echo restored to default.",
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: TransportCancelledException) {
+                appendTranscript(
+                    kind = TranscriptEntryKind.SYSTEM,
+                    text = "Reset cancelled.",
                 )
             } catch (disconnected: TransportDisconnectedException) {
                 handleUnexpectedDisconnect(disconnected.message)
