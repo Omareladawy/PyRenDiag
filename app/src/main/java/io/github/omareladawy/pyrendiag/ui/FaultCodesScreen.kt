@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,6 +41,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,7 +59,10 @@ import io.github.omareladawy.pyrendiag.ui.theme.AmberTertiaryContainer
 import io.github.omareladawy.pyrendiag.ui.theme.OnAmberTertiaryContainer
 import io.github.omareladawy.pyrendiag.ui.theme.StatusConnectedGreen
 import io.github.omareladawy.pyrendiag.ui.theme.TerminalErrorColor
+import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -381,6 +388,16 @@ private fun DtcRow(dtc: DtcEntry) {
 
 @Composable
 private fun SavedBackupsCard(backups: List<PreClearBackupRecord>) {
+    var selectedBackupPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedBackup = backups.firstOrNull { it.filePath == selectedBackupPath }
+
+    if (selectedBackup != null) {
+        BackupJsonDialog(
+            record = selectedBackup,
+            onDismiss = { selectedBackupPath = null },
+        )
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -415,7 +432,10 @@ private fun SavedBackupsCard(backups: List<PreClearBackupRecord>) {
                     if (index > 0) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
                     }
-                    BackupRecordRow(record = record)
+                    BackupRecordRow(
+                        record = record,
+                        onClick = { selectedBackupPath = record.filePath },
+                    )
                 }
             }
         }
@@ -423,11 +443,15 @@ private fun SavedBackupsCard(backups: List<PreClearBackupRecord>) {
 }
 
 @Composable
-private fun BackupRecordRow(record: PreClearBackupRecord) {
+private fun BackupRecordRow(
+    record: PreClearBackupRecord,
+    onClick: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(
@@ -453,7 +477,76 @@ private fun BackupRecordRow(record: PreClearBackupRecord) {
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Text(
+            text = "Tap to view full snapshot",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
+}
+
+@Composable
+private fun BackupJsonDialog(
+    record: PreClearBackupRecord,
+    onDismiss: () -> Unit,
+) {
+    val jsonText by produceState<String?>(initialValue = null, record.filePath) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { File(record.filePath).readText(Charsets.UTF_8) }
+                .getOrElse { "Unable to read snapshot file: ${it.message ?: "unknown error"}" }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = record.fileName,
+                style = MaterialTheme.typography.titleSmall,
+                fontFamily = FontFamily.Monospace,
+            )
+        },
+        text = {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+            ) {
+                val text = jsonText
+                if (text == null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    SelectionContainer {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            softWrap = false,
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+    )
 }
 
 @Composable

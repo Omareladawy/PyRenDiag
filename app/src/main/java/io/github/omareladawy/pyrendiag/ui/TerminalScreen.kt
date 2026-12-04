@@ -28,6 +28,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +46,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -96,16 +99,16 @@ fun TerminalScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    TextButton(
+                    IconButton(
                         onClick = onNavigateBack,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.semantics { contentDescription = "Back" },
                     ) {
-                        Text("← Back", maxLines = 1)
+                        Text("←", style = MaterialTheme.typography.titleLarge, maxLines = 1)
                     }
                 },
                 title = {
                     Text(
-                        text = "ELM327 Terminal",
+                        text = "Terminal",
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -115,14 +118,14 @@ fun TerminalScreen(
                     TextButton(
                         onClick = onClearTranscript,
                         enabled = uiState.transcript.isNotEmpty(),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
                     ) {
                         Text("Clear", maxLines = 1)
                     }
                     TextButton(
                         onClick = onResetAdapter,
                         enabled = uiState.isConnected && !uiState.isBusy,
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
                     ) {
                         Text("Reset", maxLines = 1)
                     }
@@ -131,7 +134,7 @@ fun TerminalScreen(
                             onDisconnect()
                             onNavigateBack()
                         },
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp),
                     ) {
                         Text(
                             text = "End",
