@@ -103,13 +103,19 @@ class MockByteTransportTest {
         assertEquals("41 05 80", client.sendCommand("0105", flag))
         assertEquals("41 0D 00", client.sendCommand("010D", flag))
         assertEquals("41 42 35 FC", client.sendCommand("0142", flag))
+        assertEquals("41 04 33", client.sendCommand("0104", flag))
+        assertEquals("41 0F 48", client.sendCommand("010F", flag))
+        assertEquals("41 11 22", client.sendCommand("0111", flag))
 
-        // Modes 03, 07, 04, and post-clear verification
+        // Modes 03, 07, 04, and post-clear verification (survives ATWS mid-session, resets on new connect)
         assertEquals("43 01 01 71", client.sendCommand("03", flag))
         assertEquals("47 01 04 20", client.sendCommand("07", flag))
         assertEquals("44", client.sendCommand("04", flag))
         assertEquals("43 00", client.sendCommand("03", flag))
         assertEquals("47 00", client.sendCommand("07", flag))
+        client.sendCommand("ATWS", flag)
+        client.sendCommand("ATE0", flag)
+        assertEquals("43 00", client.sendCommand("03", flag))
 
         // Mode 09 PID 02 (VIN)
         val vinResponse = client.sendCommand("0902", flag)
@@ -126,6 +132,25 @@ class MockByteTransportTest {
         assertEquals("OK", client.sendCommand("ATCF 7E8", flag))
         assertEquals("OK", client.sendCommand("ATCM 7FF", flag))
 
+        mock.disconnect()
+
+        // Fresh Demo session restores sample DTCs
+        mock.connect()
+        client.sendCommand("ATE0", flag)
+        assertEquals("43 01 01 71", client.sendCommand("03", flag))
+        mock.disconnect()
+    }
+
+    @Test
+    fun `varyLiveData mode produces moving live PID ticks for Virtual Demo Mode`() {
+        val mock = MockByteTransport(varyLiveData = true)
+        mock.connect()
+        val client = ElmCommandClient(transport = mock)
+        val flag = AtomicBoolean(false)
+        client.sendCommand("ATE0", flag)
+
+        val rpmResponses = (1..4).map { client.sendCommand("010C", flag) }.toSet()
+        assertTrue("Expected varying RPM frames across ticks, got $rpmResponses", rpmResponses.size > 1)
         mock.disconnect()
     }
 

@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.omareladawy.pyrendiag.di.SessionUiState
 import io.github.omareladawy.pyrendiag.di.TranscriptEntry
@@ -95,38 +96,47 @@ fun TerminalScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    TextButton(onClick = onNavigateBack) {
-                        Text("Back")
+                    TextButton(
+                        onClick = onNavigateBack,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text("← Back", maxLines = 1)
                     }
                 },
                 title = {
                     Text(
-                        text = "Raw ELM327 Terminal",
+                        text = "ELM327 Terminal",
                         style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 actions = {
                     TextButton(
                         onClick = onClearTranscript,
                         enabled = uiState.transcript.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("Clear")
+                        Text("Clear", maxLines = 1)
                     }
                     TextButton(
                         onClick = onResetAdapter,
                         enabled = uiState.isConnected && !uiState.isBusy,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
-                        Text("Reset")
+                        Text("Reset", maxLines = 1)
                     }
                     TextButton(
                         onClick = {
                             onDisconnect()
                             onNavigateBack()
                         },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                     ) {
                         Text(
-                            text = "Disconnect",
+                            text = "End",
                             color = TerminalErrorColor,
+                            maxLines = 1,
                         )
                     }
                 },

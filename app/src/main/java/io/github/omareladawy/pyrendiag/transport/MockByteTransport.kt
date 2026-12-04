@@ -18,6 +18,7 @@ import kotlin.concurrent.withLock
  */
 class MockByteTransport(
     private val simulatedLatencyMs: Long = 0L,
+    private val varyLiveData: Boolean = false,
 ) : RawByteTransport {
 
     private val lock = ReentrantLock()
@@ -34,6 +35,7 @@ class MockByteTransport(
     private var spacesEnabled: Boolean = true
     private var headersEnabled: Boolean = false
     private var dtcsCleared: Boolean = false
+    private var liveTickCounter: Int = 0
     private var lastNonEmptyCommand: String = ""
 
     override val isConnected: Boolean
@@ -46,6 +48,7 @@ class MockByteTransport(
             rxQueue.clear()
             resetAdapterDefaultsLocked()
             dtcsCleared = false
+            liveTickCounter = 0
             lastNonEmptyCommand = ""
             dataAvailable.signalAll()
         }
@@ -234,7 +237,14 @@ class MockByteTransport(
                 headersEnabled = true
                 listOf("OK")
             }
-            normalized == "ATRV" -> listOf("13.8V")
+            normalized == "ATRV" -> {
+                if (varyLiveData) {
+                    val mv = 1380 + ((liveTickCounter % 5) - 2) * 2
+                    listOf(String.format(Locale.US, "%.2fV", mv / 100.0))
+                } else {
+                    listOf("13.8V")
+                }
+            }
 
             // Clone-check & ISO 15765-4 CAN configuration AT commands
             normalized == "ATAL" -> listOf("OK")
@@ -257,10 +267,57 @@ class MockByteTransport(
 
             // SAE J1979 Mode 01 (Current Data)
             normalized == "0100" -> listOf(formatCanSingleFrame("41 00 BE 3E A8 13"))
-            normalized == "010C" -> listOf(formatCanSingleFrame("41 0C 0D 48")) // 850 RPM
-            normalized == "0105" -> listOf(formatCanSingleFrame("41 05 80"))    // 88 C
-            normalized == "010D" -> listOf(formatCanSingleFrame("41 0D 00"))    // 0 km/h
-            normalized == "0142" -> listOf(formatCanSingleFrame("41 42 35 FC")) // 13.82 V
+            normalized == "0120" -> listOf(formatCanSingleFrame("41 20 80 00 00 01"))
+            normalized == "0140" -> listOf(formatCanSingleFrame("41 40 40 00 00 00"))
+            normalized == "010C" -> {
+                if (varyLiveData) {
+                    liveTickCounter++
+                    val rpmQuarter = (850 * 4) + ((liveTickCounter % 7) - 3) * 44
+                    val hi = (rpmQuarter ushr 8) and 0xFF
+                    val lo = rpmQuarter and 0xFF
+                    listOf(formatCanSingleFrame(String.format(Locale.US, "41 0C %02X %02X", hi, lo)))
+                } else {
+                    listOf(formatCanSingleFrame("41 0C 0D 48")) // 850 RPM
+                }
+            }
+            normalized == "0105" -> {
+                if (varyLiveData) {
+                    val tempByte = (88 + 40) + ((liveTickCounter / 2) % 3)
+                    listOf(formatCanSingleFrame(String.format(Locale.US, "41 05 %02X", tempByte)))
+                } else {
+                    listOf(formatCanSingleFrame("41 05 80")) // 88 C
+                }
+            }
+            normalized == "010D" -> {
+                if (varyLiveData) {
+                    val speed = if (liveTickCounter % 6 >= 3) (liveTickCounter % 5) else 0
+                    listOf(formatCanSingleFrame(String.format(Locale.US, "41 0D %02X", speed)))
+                } else {
+                    listOf(formatCanSingleFrame("41 0D 00")) // 0 km/h
+                }
+            }
+            normalized == "0142" -> {
+                if (varyLiveData) {
+                    val mv = 13_820 + ((liveTickCounter % 5) - 2) * 15
+                    val hi = (mv ushr 8) and 0xFF
+                    val lo = mv and 0xFF
+                    listOf(formatCanSingleFrame(String.format(Locale.US, "41 42 %02X %02X", hi, lo)))
+                } else {
+                    listOf(formatCanSingleFrame("41 42 35 FC")) // 13.82 V
+                }
+            }
+            normalized == "0104" -> {
+                val loadByte = if (varyLiveData) 48 + ((liveTickCounter * 3) % 14) else 51 // ~20.0%
+                listOf(formatCanSingleFrame(String.format(Locale.US, "41 04 %02X", loadByte)))
+            }
+            normalized == "010F" -> {
+                val intakeByte = if (varyLiveData) (32 + 40) + (liveTickCounter % 3) else (32 + 40) // 32 C
+                listOf(formatCanSingleFrame(String.format(Locale.US, "41 0F %02X", intakeByte)))
+            }
+            normalized == "0111" -> {
+                val throttleByte = if (varyLiveData) 32 + ((liveTickCounter * 2) % 8) else 34 // ~13.3%
+                listOf(formatCanSingleFrame(String.format(Locale.US, "41 11 %02X", throttleByte)))
+            }
 
             // SAE J1979 Mode 03 (Stored DTCs)
             normalized == "03" -> {
